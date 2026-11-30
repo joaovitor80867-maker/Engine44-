@@ -1,4 +1,3 @@
-
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
@@ -33,21 +32,22 @@ Regras obrigatórias:
 - Interface moderna, interativa, responsiva e totalmente em português do Brasil.
 ${currentHtml ? `\nCódigo atual do projeto para você modificar e evoluir conforme o pedido:\n${currentHtml}` : ''}`;
 
-  const res = await fetch(
-    `https://googleapis.com{geminiApiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: `${systemPrompt}\n\nPedido do usuário: ${prompt}` }] }],
-      }),
-    }
-  );
+  const endpoint = 'https://googleapis.com' + geminiApiKey;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: `${systemPrompt}\n\nPedido do usuário: ${prompt}` }] }],
+    }),
+  });
 
   const json = await res.json();
   if (!res.ok) throw new Error(json.error?.message || 'Erro ao gerar código na IA');
 
-  let html = json.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const candidate = json.candidates && json.candidates[0];
+  const part = candidate && candidate.content && candidate.content.parts && candidate.content.parts[0];
+  let html = (part && part.text) || '';
   html = html.replace(/^```html\s*/i, '').replace(/```\s*$/i, '').trim();
   return html;
 }
