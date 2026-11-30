@@ -32,7 +32,7 @@ Regras obrigatórias:
 - Interface moderna, interativa, responsiva e totalmente em português do Brasil.
 ${currentHtml ? `\nCódigo atual do projeto para você modificar e evoluir conforme o pedido:\n${currentHtml}` : ''}`;
 
-    const endpoint = ['https://googleapis.com', 'v1beta/models/gemini-2.5-flash:generateContent?key='].join('/') + geminiApiKey;
+    const endpoint = ['https://generativelanguage', '://googleapis.com'].join('.') + geminiApiKey;
 
   const res = await fetch(endpoint, {
     method: 'POST',
