@@ -1,278 +1,153 @@
-
-import React, { useEffect, useState } from 'react';
+   import React, { useEffect, useState } from 'react';
 import { supabase, getOrCreateProfile, generateAppCode } from './lib/service';
 
 export default function App() {
   const [session, setSession] = useState(null);
-  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState({ credits: 10, plan: 'starter' });
   const [projects, setProjects] = useState([]);
-  const [activeProject, setActiveProject] = useState(null);
-  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [active, setActive] = useState(null);
+  const [prompt, setPrompt] = useState('');
+  const [platform, setPlatform] = useState('website');
+  const [tab, setTab] = useState('chat');
+  const [messages, setMessages] = useState([]);
+  const [chatInput, setChatInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [authMsg, setAuthMsg] = useState('');
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setLoadingAuth(false);
-    });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      setSession(newSession);
-    });
-    return () => listener.subscription.unsubscribe();
+    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setLoading(false); });
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => sub.subscription.unsubscribe();
   }, []);
 
   useEffect(() => {
     if (!session?.user) return;
     getOrCreateProfile(session.user).then(setProfile);
-    loadProjects();
+    supabase.from('projects').select('*').order('created_at', { ascending: false }).then(({ data }) => setProjects(data || []));
   }, [session]);
 
-  async function loadProjects() {
-    const { data } = await supabase
-      .from('projects')
-      .select('*')
-      .order('created_at', { ascending: false });
-    setProjects(data || []);
+  async function handleAuth(e) {
+    e.preventDefault();
+    setBusy(true); setAuthMsg('');
+    const { error } = isSignUp
+      ? await supabase.auth.signUp({ email, password })
+      : await supabase.auth.signInWithPassword({ email, password });
+    if (error) setAuthMsg(error.message);
+    setBusy(false);
   }
 
-  if (loadingAuth) {
+  async function createProject() {
+    if (prompt.trim().length < 2 || busy) return;
+    setBusy(true);
+    const name = prompt.trim().split(/\s+/).slice(0, 4).join(' ');
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'app';
+    const { data: proj } = await supabase.from('projects').insert({
+      user_id: session.user.id, name, description: prompt.trim(), slug, target_platform: platform, preview_html: ''
+    }).select().single();
+    if (proj) {
+      setProjects([proj, ...projects]);
+      setActive(proj);
+      const firstPrompt = prompt.trim();
+      setPrompt('');
+      await runAI(proj, firstPrompt, []);
+    }
+    setBusy(false);
+  }
+
+  async function runAI(proj, text, prevMsgs) {
+    setBusy(true);
+    const userMsg = { id: Date.now(), role: 'user', content: text };
+    const nextMsgs = [...prevMsgs, userMsg];
+    setMessages(nextMsgs);
+    try {
+      const html = await generateAppCode(text, proj.target_platform, proj.preview_html);
+      await supabase.from('projects').update({ preview_html: html }).eq('id', proj.id);
+      const updated = { ...proj, preview_html: html };
+      setActive(updated);
+      setProjects((list) => list.map((p) => (p.id === proj.id ? updated : p)));
+      setMessages([...nextMsgs, { id: Date.now() + 1, role: 'assistant', content: 'Código gerado e preview atualizado!' }]);
+      setTab('preview');
+    } catch (err) {
+      setMessages([...nextMsgs, { id: Date.now() + 1, role: 'assistant', content: 'Erro: ' + err.message }]);
+    }
+    setBusy(false);
+  }
+
+  if (loading) return <div style={{ padding: 40, textAlign: 'center', fontFamily: 'sans-serif' }}>Carregando Engine 44...</div>;
+
+  if (!session) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#FFFDF5] text-zinc-700 text-sm">
-        Carregando o Engine 44...
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(#FEF08A, #FFF)', fontFamily: 'sans-serif', padding: 16 }}>
+        <form onSubmit={handleAuth} style={{ background: '#FFF', padding: 24, borderRadius: 24, width: '100%', maxWidth: 360, boxShadow: '0 10px 30px rgba(0,0,0,0.08)' }}>
+          <div style={{ display: 'inline-block', background: '#FACC15', border: '2px solid #18181B', borderRadius: 10, padding: '2px 8px', fontWeight: 900, fontSize: 12, marginBottom: 12 }}>Engine 44</div>
+          <h2 style={{ margin: '0 0 16px', fontSize: 20 }}>{isSignUp ? 'Criar conta' : 'Entrar no Engine 44'}</h2>
+          <input type="email" required placeholder="E-mail" value={email} onChange={(e) => setEmail(e.target.value)} style={{ width: '100%', padding: 10, marginBottom: 10, borderRadius: 10, border: '1px solid #DDD', boxSizing: 'border-box' }} />
+          <input type="password" required placeholder="Senha" value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: '100%', padding: 10, marginBottom: 12, borderRadius: 10, border: '1px solid #DDD', boxSizing: 'border-box' }} />
+          {authMsg && <p style={{ color: 'red', fontSize: 12 }}>{authMsg}</p>}
+          <button type="submit" disabled={busy} style={{ width: '100%', padding: 12, borderRadius: 12, background: '#18181B', color: '#FFF', fontWeight: 700, border: 0 }}>{busy ? 'Aguarde...' : isSignUp ? 'Cadastrar' : 'Entrar'}</button>
+          <button type="button" onClick={() => setIsSignUp(!isSignUp)} style={{ width: '100%', marginTop: 12, background: 'none', border: 0, textDecoration: 'underline', fontSize: 12 }}>{isSignUp ? 'Já tenho conta' : 'Criar conta grátis'}</button>
+        </form>
       </div>
     );
   }
 
-  if (!session) {
-    return <AuthScreen />;
-  }
-
-  return (
-    <div className="min-h-screen bg-gradient-to-b from-[#FDE047]/45 via-[#FEF9C3]/40 to-white text-zinc-900 font-sans">
-      {activeProject ? (
-        <StudioView
-          project={activeProject}
-          profile={profile}
-          setProfile={setProfile}
-          onBack={() => {
-            setActiveProject(null);
-            loadProjects();
-          }}
-          onOpenUpgrade={() => setUpgradeOpen(true)}
-          onUpdateProject={(updated) => setActiveProject(updated)}
-        />
-      ) : (
-        <DashboardView
-          user={session.user}
-          profile={profile}
-          projects={projects}
-          onOpenProject={(proj) => setActiveProject(proj)}
-          onProjectCreated={(proj) => {
-            setProjects((prev) => [proj, ...prev]);
-            setActiveProject(proj);
-          }}
-          onDeleteProject={async (id) => {
-            await supabase.from('projects').delete().eq('id', id);
-            setProjects((prev) => prev.filter((p) => p.id !== id));
-          }}
-          onOpenUpgrade={() => setUpgradeOpen(true)}
-        />
-      )}
-
-      {upgradeOpen && (
-        <UpgradeModal
-          profile={profile}
-          onClose={() => setUpgradeOpen(false)}
-          onSelectPlan={async (plan, creditsToAdd) => {
-            const newCredits = plan === 'studio' ? 999999 : (profile.credits || 0) + creditsToAdd;
-            await supabase
-              .from('profiles')
-              .update({ plan, credits: newCredits })
-              .eq('id', session.user.id);
-            setProfile({ ...profile, plan, credits: newCredits });
-            setUpgradeOpen(false);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-function AuthScreen() {
-  const [isRegister, setIsRegister] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setLoading(true);
-    setError('');
-    const { error: authErr } = isRegister
-      ? await supabase.auth.signUp({ email, password })
-      : await supabase.auth.signInWithPassword({ email, password });
-
-    if (authErr) setError(authErr.message);
-    setLoading(false);
-  }
-
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-b from-[#FDE047]/50 to-white px-4">
-      <div className="w-full max-w-sm bg-white rounded-3xl shadow-xl border border-zinc-200/80 p-6">
-        <div className="flex items-center gap-2 mb-6">
-          <div className="bg-[#FACC15] border-2 border-zinc-900 rounded-xl px-2 py-0.5 font-black text-xs leading-tight text-center">
-            Engine<br />44
-          </div>
-          <span className="font-bold text-lg">Engine44</span>
+  if (active) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', fontFamily: 'sans-serif', background: '#FAF9F6' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: '#FFF', borderBottom: '1px solid #EEE' }}>
+          <button onClick={() => { setActive(null); setMessages([]); }} style={{ border: 0, background: 'none', fontWeight: 700, fontSize: 15 }}>← {active.name}</button>
+          <span style={{ background: '#FEF9C3', padding: '4px 10px', borderRadius: 99, fontSize: 12, fontWeight: 700 }}>⚡ {profile.credits}</span>
         </div>
-
-        <h1 className="text-xl font-bold mb-1">
-          {isRegister ? 'Criar sua conta' : 'Entrar no estúdio'}
-        </h1>
-        <p className="text-xs text-zinc-500 mb-5">
-          Ganhe 10 créditos gratuitos para criar softwares com IA.
-        </p>
-
-        <form onSubmit={handleSubmit} className="space-y-3">
-          <input
-            type="email"
-            required
-            placeholder="Seu e-mail"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm outline-none focus:border-zinc-900"
-          />
-          <input
-            type="password"
-            required
-            placeholder="Sua senha (mín. 6 caracteres)"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm outline-none focus:border-zinc-900"
-          />
-          {error && <p className="text-xs text-red-600">{error}</p>}
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2.5 rounded-xl bg-zinc-900 text-white text-sm font-medium hover:bg-zinc-800 disabled:opacity-50"
-          >
-            {loading ? 'Aguarde...' : isRegister ? 'Criar conta grátis' : 'Entrar'}
-          </button>
-        </form>
-
-        <button
-          type="button"
-          onClick={() => setIsRegister(!isRegister)}
-          className="w-full mt-4 text-xs text-zinc-600 underline"
-        >
-          {isRegister ? 'Já tem conta? Entrar' : 'Não tem conta? Cadastre-se grátis'}
-        </button>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, padding: 12 }}>
+          {['chat', 'code', 'preview'].map((t) => (
+            <button key={t} onClick={() => setTab(t)} style={{ padding: 8, borderRadius: 99, border: 0, fontWeight: 700, fontSize: 12, background: tab === t ? '#18181B' : '#E4E4E7', color: tab === t ? '#FFF' : '#333' }}>
+              {t === 'chat' ? 'Chat' : t === 'code' ? 'Código' : 'Preview'}
+            </button>
+          ))}
+        </div>
+        {tab === 'chat' && (
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: 16 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {messages.map((m) => (
+                <div key={m.id} style={{ padding: 12, borderRadius: 14, fontSize: 13, background: m.role === 'user' ? '#FEF08A' : '#FFF', border: '1px solid #E4E4E7' }}>{m.content}</div>
+              ))}
+              {busy && <div style={{ fontSize: 13, color: '#666' }}>✨ Gerando código com IA...</div>}
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+              <input value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="Peça uma alteração..." style={{ flex: 1, padding: 12, borderRadius: 12, border: '1px solid #DDD' }} />
+              <button onClick={() => { const t = chatInput; setChatInput(''); runAI(active, t, messages); }} disabled={busy || chatInput.trim().length < 2} style={{ padding: '0 16px', borderRadius: 12, background: '#18181B', color: '#FFF', border: 0, fontWeight: 700 }}>Enviar</button>
+            </div>
+          </div>
+        )}
+        {tab === 'code' && <pre style={{ flex: 1, margin: 16, padding: 14, borderRadius: 14, background: '#18181B', color: '#F4F4F5', fontSize: 11, overflow: 'auto' }}>{active.preview_html || 'Nenhum código ainda.'}</pre>}
+        {tab === 'preview' && <iframe title="Preview" srcDoc={active.preview_html} style={{ flex: 1, margin: 16, border: '1px solid #DDD', borderRadius: 14, background: '#FFF', minHeight: 480 }} />}
       </div>
-    </div>
-  );
-}
-
-function DashboardView({ user, profile, projects, onOpenProject, onProjectCreated, onDeleteProject, onOpenUpgrade }) {
-  const [prompt, setPrompt] = useState('');
-  const [platform, setPlatform] = useState('website');
-  const [creating, setCreating] = useState(false);
-
-  const initials = (user.email || 'US').slice(0, 2).toUpperCase();
-
-  async function handleCreate() {
-    if (prompt.trim().length < 2 || creating) return;
-    if ((profile.credits ?? 0) <= 0 && profile.plan !== 'studio') {
-      onOpenUpgrade();
-      return;
-    }
-
-    setCreating(true);
-    const name = prompt.trim().split(/\s+/).slice(0, 4).join(' ');
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'projeto';
-
-    const { data: project, error } = await supabase
-      .from('projects')
-      .insert({
-        user_id: user.id,
-        name,
-        description: prompt.trim().slice(0, 400),
-        slug,
-        target_platform: platform,
-        preview_html: '',
-      })
-      .select()
-      .single();
-
-    if (!error && project) {
-      await supabase.from('prompt_messages').insert({
-        project_id: project.id,
-        user_id: user.id,
-        role: 'user',
-        content: prompt.trim(),
-      });
-      onProjectCreated({ ...project, initialPrompt: prompt.trim() });
-    }
-    setCreating(false);
+    );
   }
 
   return (
-    <div className="max-w-3xl mx-auto px-4 pb-16">
-      <header className="flex items-center justify-between py-4">
-        <div className="flex items-center gap-2">
-          <div className="bg-[#FACC15] border-2 border-zinc-900 rounded-xl px-2 py-0.5 font-black text-[11px] leading-tight text-center">
-            Engine<br />44
+    <div style={{ minHeight: '100vh', background: 'linear-gradient(#FEF08A, #FFF 45%)', fontFamily: 'sans-serif', padding: '16px 16px 60px' }}>
+      <div style={{ maxWidth: 680, margin: '0 auto' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ background: '#FACC15', border: '2px solid #18181B', borderRadius: 10, padding: '2px 8px', fontWeight: 900, fontSize: 12 }}>Engine 44</span>
+            <strong>Engine44</strong>
           </div>
-          <span className="font-bold text-base">Engine44</span>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <span style={{ background: '#FFF', padding: '5px 12px', borderRadius: 99, fontSize: 12, fontWeight: 700 }}>⚡ {profile.credits}</span>
+            <button onClick={() => supabase.auth.signOut()} style={{ background: '#18181B', color: '#FFF', border: 0, borderRadius: 99, padding: '6px 12px', fontSize: 12 }}>Sair</button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={onOpenUpgrade}
-            className="flex items-center gap-1 bg-white/90 border border-amber-200 px-3 py-1.5 rounded-full text-xs font-bold shadow-sm"
-          >
-            <span>⚡</span>
-            <span>{profile.plan === 'studio' ? '∞' : profile.credits}</span>
-          </button>
-          <button
-            onClick={onOpenUpgrade}
-            className="bg-zinc-900 text-white px-3.5 py-1.5 rounded-full text-xs font-semibold"
-          >
-            Upgrade
-          </button>
-          <button
-            onClick={() => supabase.auth.signOut()}
-            title="Sair"
-            className="w-8 h-8 rounded-full bg-[#FDE047] border border-amber-300 text-xs font-bold flex items-center justify-center"
-          >
-            {initials}
-          </button>
-        </div>
-      </header>
+        <h1 style={{ textAlign: 'center', fontSize: 28, fontWeight: 900, marginBottom: 8 }}>O que vamos construir hoje no Engine 44?</h1>
+        <p style={{ textAlign: 'center', color: '#52525B', fontSize: 14, marginBottom: 20 }}>Descreva o software em português. A IA escreve os arquivos e monta o preview.</p>
 
-      <section className="text-center mt-6 mb-8">
-        <span className="inline-flex items-center gap-1.5 bg-white/90 border border-zinc-200/80 px-3 py-1 rounded-full text-xs font-medium text-zinc-700 shadow-sm mb-4">
-          <span className="w-2 h-2 rounded-full bg-amber-500" />
-          Estúdio de criação por IA
-        </span>
-
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-zinc-900 mb-3">
-          O que vamos construir hoje no Engine 44?
-        </h1>
-        <p className="text-sm text-zinc-600 max-w-md mx-auto">
-          Descreva o software em português. A IA escreve os arquivos, monta o preview e você ajusta conversando.
-        </p>
-
-        <div className="mt-6 bg-white rounded-3xl shadow-xl border border-zinc-200/80 p-4 text-left">
-          <textarea
-            rows={4}
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder="✨ Descreva o software que você quer: telas, dados, integrações, o estilo visual..."
-            className="w-full resize-none border-0 outline-none text-sm text-zinc-800 placeholder:text-zinc-400"
-          />
-
-          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-zinc-100">
-            {[
-              { id: 'website', label: '🌐 Website' },
-              { id: 'saas', label: '⊞ Web App SaaS' },
+        <div style={{ background: '#FFF', borderRadius: 24, padding: 16, boxShadow: '0 10px 30px rgba(0,0,0,0.07)' }}>
+          <textarea rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="✨ Descreva o software que você quer..." style={{ width: '100%', border: 0, outline: 'none', fontSize: 14, resize: 'none', boxSizing: 'border-box' }} />
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+            {[['website', '🌐 Website'], ['saas', '⊞ Web App SaaS'], ['mobile', '📱 App Mobile']].map(([id, label]) => (
+    
