@@ -276,4 +276,3 @@ function DashboardView({ user, profile, projects, onOpenProject, onProjectCreate
             {[
               { id: 'website', label: '🌐 Website' },
               { id: 'saas', label: '⊞ Web App SaaS' },
-            
